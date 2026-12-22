@@ -130,7 +130,6 @@ public final class Eliminacja extends JavaPlugin implements Listener {
         } else {
             broadcast("komunikaty.eliminacja-bez-zabojcy", "{gracz}", victim.getName());
         }
-        broadcast("komunikaty.jak-odrodzic", "{gracz}", victim.getName());
 
         getServer().getScheduler().runTaskLater(this, () -> {
             if (!victim.isOnline() || !isEliminated(id)) return;
@@ -204,10 +203,23 @@ public final class Eliminacja extends JavaPlugin implements Listener {
         data.set(path + "x", spot.getX());
         data.set(path + "y", spot.getY());
         data.set(path + "z", spot.getZ());
+        data.set(path + "yaw", faceYaw(block));
         save();
 
-        broadcast("komunikaty.rozpoczecie-odradzania", "{gracz}", name, "{ratownik}", event.getPlayer().getName());
         startRitual(block, spot, id, name);
+    }
+
+    // w ktora strone patrzy twarz postawionej glowki
+    private float faceYaw(Block block) {
+        String state = block.getBlockData().getAsString();
+        var rotation = java.util.regex.Pattern.compile("rotation=(\\d+)").matcher(state);
+        if (rotation.find()) { // glowka na ziemi: 16 kierunkow
+            return (Integer.parseInt(rotation.group(1)) * 22.5f + 180f) % 360f;
+        }
+        if (state.contains("facing=west")) return 90f;   // glowka na scianie
+        if (state.contains("facing=north")) return 180f;
+        if (state.contains("facing=east")) return 270f;
+        return 0f;
     }
 
     private void startRitual(Block block, Location spot, UUID id, String name) {
@@ -240,10 +252,11 @@ public final class Eliminacja extends JavaPlugin implements Listener {
                 rituals.remove(block);
                 block.setType(Material.AIR); // glowka zostaje zuzyta
                 world.strikeLightningEffect(spot);
-                burst(spot);
                 broadcast("komunikaty.odrodzony", "{gracz}", name);
                 Player revived = Bukkit.getPlayer(id);
+                // efekty graja raz: przy odrodzeniu gracza online albo tutaj
                 if (revived != null) revive(revived);
+                else burst(spot);
             }
         }.runTaskTimer(this, 0L, 2L);
     }
@@ -277,7 +290,8 @@ public final class Eliminacja extends JavaPlugin implements Listener {
         World world = s.getString("world") == null ? null : Bukkit.getWorld(s.getString("world"));
         Location spot = world == null
                 ? Bukkit.getWorlds().get(0).getSpawnLocation()
-                : new Location(world, s.getDouble("x"), s.getDouble("y"), s.getDouble("z"));
+                : new Location(world, s.getDouble("x"), s.getDouble("y"), s.getDouble("z"),
+                        (float) s.getDouble("yaw"), 0f);
         // trwa rytual - gracz odrodzi sie po jego zakonczeniu
         if (rituals.contains(spot.getBlock())) return;
 
@@ -297,7 +311,6 @@ public final class Eliminacja extends JavaPlugin implements Listener {
             player.setFireTicks(0);
             player.setNoDamageTicks(100); // chwila ochrony
             burst(spot);
-            broadcast("komunikaty.powrot", "{gracz}", player.getName());
         });
     }
 
