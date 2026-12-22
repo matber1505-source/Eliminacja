@@ -5,6 +5,7 @@ import com.destroystokyo.paper.profile.PlayerProfile;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import com.destroystokyo.paper.event.player.PlayerStartSpectatingEntityEvent;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import org.bukkit.*;
@@ -70,6 +71,29 @@ public final class Eliminacja extends JavaPlugin implements Listener {
         }
     }
 
+    // ---------- KOMUNIKATY ----------
+
+    private Component color(String raw) {
+        return LegacyComponentSerializer.legacyAmpersand().deserialize(raw);
+    }
+
+    private Component text(String path, String... placeholders) {
+        String raw = getConfig().getString(path, "");
+        for (int i = 0; i + 1 < placeholders.length; i += 2) {
+            raw = raw.replace(placeholders[i], placeholders[i + 1]);
+        }
+        return color(raw);
+    }
+
+    // pusty tekst w configu wylacza komunikat
+    private void send(CommandSender to, String path, String... placeholders) {
+        if (!getConfig().getString(path, "").isEmpty()) to.sendMessage(text(path, placeholders));
+    }
+
+    private void broadcast(String path, String... placeholders) {
+        if (!getConfig().getString(path, "").isEmpty()) Bukkit.broadcast(text(path, placeholders));
+    }
+
     // ---------- SMIERC ----------
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -101,9 +125,12 @@ public final class Eliminacja extends JavaPlugin implements Listener {
         }
 
         event.deathMessage(null);
-        String suffix = byPlayer ? " przez " + killer.getName() + "!" : "!";
-        Bukkit.broadcast(Component.text("Gracz " + victim.getName() + " został wyeliminowany" + suffix, NamedTextColor.RED));
-        Bukkit.broadcast(Component.text("Jedyna możliwość na odrodzenie go to postawienie jego główki!", NamedTextColor.YELLOW));
+        if (byPlayer) {
+            broadcast("komunikaty.eliminacja", "{gracz}", victim.getName(), "{zabojca}", killer.getName());
+        } else {
+            broadcast("komunikaty.eliminacja-bez-zabojcy", "{gracz}", victim.getName());
+        }
+        broadcast("komunikaty.jak-odrodzic", "{gracz}", victim.getName());
 
         getServer().getScheduler().runTaskLater(this, () -> {
             if (!victim.isOnline() || !isEliminated(id)) return;
@@ -122,10 +149,12 @@ public final class Eliminacja extends JavaPlugin implements Listener {
         ItemStack head = new ItemStack(Material.PLAYER_HEAD);
         head.editMeta(SkullMeta.class, meta -> {
             meta.setPlayerProfile(profile);
-            meta.displayName(Component.text("Główka " + name, NamedTextColor.YELLOW)
-                    .decoration(TextDecoration.ITALIC, false));
-            meta.lore(List.of(Component.text("Postaw główkę na ziemię aby odrodzić zmarłego gracza", NamedTextColor.GRAY)
-                    .decoration(TextDecoration.ITALIC, false)));
+            meta.displayName(text("glowka.nazwa", "{gracz}", name)
+                    .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE));
+            meta.lore(getConfig().getStringList("glowka.opis").stream()
+                    .map(line -> color(line.replace("{gracz}", name))
+                            .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
+                    .toList());
             meta.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING, id.toString());
             meta.getPersistentDataContainer().set(nameKey, PersistentDataType.STRING, name);
         });
@@ -145,7 +174,7 @@ public final class Eliminacja extends JavaPlugin implements Listener {
         player.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS,
                 PotionEffect.INFINITE_DURATION, 0, false, false, false));
         player.closeInventory();
-        player.sendMessage(Component.text("Zostałeś wyeliminowany! Czekaj, aż ktoś postawi Twoją główkę.", NamedTextColor.RED));
+        send(player, "komunikaty.po-smierci", "{gracz}", player.getName());
     }
 
     // ---------- ODRODZENIE ----------
@@ -161,7 +190,7 @@ public final class Eliminacja extends JavaPlugin implements Listener {
 
         Block block = event.getBlockPlaced();
         if (!block.getRelative(0, 1, 0).isPassable()) {
-            event.getPlayer().sendMessage(Component.text("Nad główką musi być wolne miejsce!", NamedTextColor.RED));
+            send(event.getPlayer(), "komunikaty.brak-miejsca");
             event.setBuild(false);
             return;
         }
@@ -177,7 +206,7 @@ public final class Eliminacja extends JavaPlugin implements Listener {
         data.set(path + "z", spot.getZ());
         save();
 
-        Bukkit.broadcast(Component.text("✦ " + event.getPlayer().getName() + " rozpoczął odradzanie gracza " + name + "!", NamedTextColor.GOLD));
+        broadcast("komunikaty.rozpoczecie-odradzania", "{gracz}", name, "{ratownik}", event.getPlayer().getName());
         startRitual(block, spot, id, name);
     }
 
@@ -212,7 +241,7 @@ public final class Eliminacja extends JavaPlugin implements Listener {
                 block.setType(Material.AIR); // glowka zostaje zuzyta
                 world.strikeLightningEffect(spot);
                 burst(spot);
-                Bukkit.broadcast(Component.text("✦ Gracz " + name + " został odrodzony!", NamedTextColor.GREEN));
+                broadcast("komunikaty.odrodzony", "{gracz}", name);
                 Player revived = Bukkit.getPlayer(id);
                 if (revived != null) revive(revived);
             }
@@ -268,7 +297,7 @@ public final class Eliminacja extends JavaPlugin implements Listener {
             player.setFireTicks(0);
             player.setNoDamageTicks(100); // chwila ochrony
             burst(spot);
-            Bukkit.broadcast(Component.text("✦ " + player.getName() + " powrócił do żywych!", NamedTextColor.GREEN));
+            broadcast("komunikaty.powrot", "{gracz}", player.getName());
         });
     }
 
@@ -355,6 +384,12 @@ public final class Eliminacja extends JavaPlugin implements Listener {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (command.getName().equalsIgnoreCase("eliminacja")) {
+            if (args.length != 1 || !args[0].equalsIgnoreCase("reload")) return false;
+            reloadConfig();
+            send(sender, "komunikaty.przeladowano");
+            return true;
+        }
         if (args.length != 1) return false;
 
         ConfigurationSection list = data.getConfigurationSection("eliminated");
@@ -362,7 +397,7 @@ public final class Eliminacja extends JavaPlugin implements Listener {
                 .filter(k -> args[0].equalsIgnoreCase(list.getString(k)))
                 .findFirst().orElse(null);
         if (found == null) {
-            sender.sendMessage(Component.text("Ten gracz nie jest wyeliminowany.", NamedTextColor.RED));
+            send(sender, "komunikaty.nie-wyeliminowany", "{gracz}", args[0]);
             return true;
         }
         UUID id = UUID.fromString(found);
@@ -379,13 +414,13 @@ public final class Eliminacja extends JavaPlugin implements Listener {
             save();
             Player target = Bukkit.getPlayer(id);
             if (target != null) revive(target);
-            sender.sendMessage(Component.text("Odblokowano gracza " + name, NamedTextColor.GREEN));
+            send(sender, "komunikaty.admin-odrodzono", "{gracz}", name);
         } else if (sender instanceof Player admin) {
             PlayerProfile profile = Bukkit.createProfile(id, name);
             profile.update().thenAccept(full -> getServer().getScheduler().runTask(this,
                     () -> admin.getInventory().addItem(createHead(full, id, name))));
         } else {
-            sender.sendMessage("Tej komendy mozna uzyc tylko w grze.");
+            send(sender, "komunikaty.tylko-w-grze");
         }
         return true;
     }

@@ -3,6 +3,10 @@ version: '1.0'
 main: pl.eliminacja.Eliminacja
 api-version: '1.21.11'
 commands:
+  eliminacja:
+    description: Przeladowuje config
+    usage: /eliminacja reload
+    permission: eliminacja.admin
   odrodz:
     description: Awaryjne odrodzenie gracza
     usage: /odrodz <nick>

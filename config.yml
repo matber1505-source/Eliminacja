@@ -1,3 +1,27 @@
+# Po zmianach wpisz: /eliminacja reload
+# Kolory: &a zielony, &c czerwony, &e zolty, &6 zloty, &7 szary, &f bialy, &l pogrubienie
+# Pusty tekst "" wylacza dany komunikat.
+
 # false = eliminuje tylko zabicie przez innego gracza
 # true  = eliminuje kazda smierc (upadek, moby, lawa...)
 eliminacja-przy-kazdej-smierci: false
+
+# nazwa i opis dotycza glowek, ktore wypadna po zmianie
+glowka:
+  nazwa: "&eGłówka {gracz}"
+  opis:
+    - "&7Postaw główkę na ziemię aby odrodzić zmarłego gracza"
+
+komunikaty:
+  eliminacja: "&cGracz {gracz} został wyeliminowany przez {zabojca}!"
+  eliminacja-bez-zabojcy: "&cGracz {gracz} został wyeliminowany!"
+  jak-odrodzic: "&eJedyna możliwość na odrodzenie go to postawienie jego główki!"
+  po-smierci: "&cZostałeś wyeliminowany! Czekaj, aż ktoś postawi Twoją główkę."
+  brak-miejsca: "&cNad główką musi być wolne miejsce!"
+  rozpoczecie-odradzania: "&6✦ {ratownik} rozpoczął odradzanie gracza {gracz}!"
+  odrodzony: "&a✦ Gracz {gracz} został odrodzony!"
+  powrot: "&a✦ {gracz} powrócił do żywych!"
+  nie-wyeliminowany: "&cGracz {gracz} nie jest wyeliminowany."
+  admin-odrodzono: "&aOdblokowano gracza {gracz}."
+  tylko-w-grze: "&cTej komendy można użyć tylko w grze."
+  przeladowano: "&aPrzeładowano config."
