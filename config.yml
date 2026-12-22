@@ -1,0 +1,3 @@
+# false = eliminuje tylko zabicie przez innego gracza
+# true  = eliminuje kazda smierc (upadek, moby, lawa...)
+eliminacja-przy-kazdej-smierci: false

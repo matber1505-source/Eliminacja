@@ -1,0 +1,16 @@
+name: Eliminacja
+version: '1.0'
+main: pl.eliminacja.Eliminacja
+api-version: '1.21.11'
+commands:
+  odrodz:
+    description: Awaryjne odrodzenie gracza
+    usage: /odrodz <nick>
+    permission: eliminacja.admin
+  glowka:
+    description: Daje ponownie zgubiona glowke
+    usage: /glowka <nick>
+    permission: eliminacja.admin
+permissions:
+  eliminacja.admin:
+    default: op
