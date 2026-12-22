@@ -20,6 +20,12 @@ jobs:
           java-version: '21'
           cache: maven
 
+      - name: Ukladanie plikow
+        run: |
+          mkdir -p src/main/java/pl/eliminacja src/main/resources
+          mv Eliminacja.java src/main/java/pl/eliminacja/
+          mv plugin.yml config.yml src/main/resources/
+
       - name: Budowanie pluginu
         run: mvn -B package
 
