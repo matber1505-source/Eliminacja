@@ -5,7 +5,10 @@ import com.destroystokyo.paper.profile.PlayerProfile;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
+import com.destroystokyo.paper.event.player.PlayerStartSpectatingEntityEvent;
+import io.papermc.paper.event.player.AsyncChatEvent;
 import org.bukkit.*;
+import org.bukkit.attribute.Attribute;
 import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -19,8 +22,14 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.block.*;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
-import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.persistence.PersistentDataType;
@@ -30,6 +39,7 @@ import org.bukkit.scheduler.BukkitRunnable;
 import java.io.File;
 import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class Eliminacja extends JavaPlugin implements Listener {
 
@@ -37,6 +47,8 @@ public final class Eliminacja extends JavaPlugin implements Listener {
     private YamlConfiguration data;
     private NamespacedKey ownerKey;
     private NamespacedKey nameKey;
+    // gracze, ktorzy nie moga nic robic (czat dziala na innym watku)
+    private final Set<UUID> frozen = ConcurrentHashMap.newKeySet();
     // glowki, na ktorych trwa wlasnie rytual (nie mozna ich ruszyc)
     private final Set<Block> rituals = new HashSet<>();
 
@@ -63,6 +75,7 @@ public final class Eliminacja extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDeath(PlayerDeathEvent event) {
         Player victim = event.getPlayer();
+        if (isEliminated(victim.getUniqueId())) return;
         Player killer = victim.getKiller();
         boolean byPlayer = killer != null && !killer.equals(victim);
         if (!byPlayer && !getConfig().getBoolean("eliminacja-przy-kazdej-smierci")) return;
@@ -73,6 +86,8 @@ public final class Eliminacja extends JavaPlugin implements Listener {
         save();
 
         Location loc = victim.getLocation();
+        Location watch = loc.getY() < loc.getWorld().getMinHeight()
+                ? loc.getWorld().getSpawnLocation() : loc.clone();
         loc.getWorld().strikeLightningEffect(loc); // piorun bez obrazen i ognia
 
         ItemStack head = createHead(victim.getPlayerProfile(), id, victim.getName());
@@ -92,8 +107,8 @@ public final class Eliminacja extends JavaPlugin implements Listener {
 
         getServer().getScheduler().runTaskLater(this, () -> {
             if (!victim.isOnline() || !isEliminated(id)) return;
-            if (victim.isDead()) victim.spigot().respawn();
-            victim.kick(banMessage());
+            makeSpectator(victim);
+            victim.teleportAsync(watch);
         }, 2L);
     }
 
@@ -117,26 +132,20 @@ public final class Eliminacja extends JavaPlugin implements Listener {
         return head;
     }
 
-    // ---------- BAN ----------
+    // ---------- ELIMINACJA ----------
 
     private boolean isEliminated(UUID id) {
         return data.contains("eliminated." + id);
     }
 
-    private Component banMessage() {
-        return Component.text("Zostałeś wyeliminowany!\nWrócisz, gdy ktoś postawi Twoją główkę.", NamedTextColor.RED);
-    }
-
-    @EventHandler
-    public void onPreLogin(AsyncPlayerPreLoginEvent event) {
-        UUID id = event.getUniqueId();
-        // zdarzenie jest asynchroniczne, dane czytamy na glownym watku
-        try {
-            boolean banned = Bukkit.getScheduler().callSyncMethod(this, () -> isEliminated(id)).get();
-            if (banned) event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_BANNED, banMessage());
-        } catch (Exception e) {
-            getLogger().warning("Blad sprawdzania bana: " + e.getMessage());
-        }
+    private void makeSpectator(Player player) {
+        if (player.isDead()) player.spigot().respawn();
+        player.setGameMode(GameMode.SPECTATOR);
+        frozen.add(player.getUniqueId());
+        player.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS,
+                PotionEffect.INFINITE_DURATION, 0, false, false, false));
+        player.closeInventory();
+        player.sendMessage(Component.text("Zostałeś wyeliminowany! Czekaj, aż ktoś postawi Twoją główkę.", NamedTextColor.RED));
     }
 
     // ---------- ODRODZENIE ----------
@@ -169,10 +178,10 @@ public final class Eliminacja extends JavaPlugin implements Listener {
         save();
 
         Bukkit.broadcast(Component.text("✦ " + event.getPlayer().getName() + " rozpoczął odradzanie gracza " + name + "!", NamedTextColor.GOLD));
-        startRitual(block, spot, name);
+        startRitual(block, spot, id, name);
     }
 
-    private void startRitual(Block block, Location spot, String name) {
+    private void startRitual(Block block, Location spot, UUID id, String name) {
         rituals.add(block);
         World world = spot.getWorld();
         world.playSound(spot, Sound.BLOCK_BEACON_ACTIVATE, 2f, 0.8f);
@@ -203,7 +212,9 @@ public final class Eliminacja extends JavaPlugin implements Listener {
                 block.setType(Material.AIR); // glowka zostaje zuzyta
                 world.strikeLightningEffect(spot);
                 burst(spot);
-                Bukkit.broadcast(Component.text("✦ Gracz " + name + " został odrodzony! Może wrócić na serwer.", NamedTextColor.GREEN));
+                Bukkit.broadcast(Component.text("✦ Gracz " + name + " został odrodzony!", NamedTextColor.GREEN));
+                Player revived = Bukkit.getPlayer(id);
+                if (revived != null) revive(revived);
             }
         }.runTaskTimer(this, 0L, 2L);
     }
@@ -220,30 +231,92 @@ public final class Eliminacja extends JavaPlugin implements Listener {
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
-        UUID id = player.getUniqueId();
-        if (!data.contains("revived." + id)) return;
-
+        if (isEliminated(player.getUniqueId())) frozen.add(player.getUniqueId());
         getServer().getScheduler().runTaskLater(this, () -> {
-            ConfigurationSection s = data.getConfigurationSection("revived." + id);
-            if (!player.isOnline() || s == null) return;
-            if (player.isDead()) player.spigot().respawn();
-
-            World world = s.getString("world") == null ? null : Bukkit.getWorld(s.getString("world"));
-            Location spot = world == null
-                    ? player.getLocation()
-                    : new Location(world, s.getDouble("x"), s.getDouble("y"), s.getDouble("z"));
-
-            player.teleportAsync(spot).thenAccept(ok -> {
-                if (!ok) return;
-                data.set("revived." + id, null);
-                save();
-                player.setFallDistance(0);
-                player.setFireTicks(0);
-                player.setNoDamageTicks(100); // chwila ochrony
-                burst(spot);
-                Bukkit.broadcast(Component.text("✦ " + player.getName() + " powrócił do żywych!", NamedTextColor.GREEN));
-            });
+            if (!player.isOnline()) return;
+            if (isEliminated(player.getUniqueId())) makeSpectator(player);
+            else revive(player);
         }, 10L);
+    }
+
+    // przywraca gracza do gry w miejscu postawionej glowki
+    private void revive(Player player) {
+        UUID id = player.getUniqueId();
+        ConfigurationSection s = data.getConfigurationSection("revived." + id);
+        if (s == null) return;
+
+        World world = s.getString("world") == null ? null : Bukkit.getWorld(s.getString("world"));
+        Location spot = world == null
+                ? Bukkit.getWorlds().get(0).getSpawnLocation()
+                : new Location(world, s.getDouble("x"), s.getDouble("y"), s.getDouble("z"));
+        // trwa rytual - gracz odrodzi sie po jego zakonczeniu
+        if (rituals.contains(spot.getBlock())) return;
+
+        if (player.isDead()) player.spigot().respawn();
+        if (player.getGameMode() == GameMode.SPECTATOR) player.setSpectatorTarget(null);
+
+        player.teleportAsync(spot).thenAccept(ok -> {
+            if (!ok) return;
+            data.set("revived." + id, null);
+            save();
+            frozen.remove(id);
+            player.removePotionEffect(PotionEffectType.BLINDNESS);
+            player.setGameMode(GameMode.SURVIVAL);
+            player.setHealth(player.getAttribute(Attribute.MAX_HEALTH).getValue());
+            player.setFoodLevel(20);
+            player.setFallDistance(0);
+            player.setFireTicks(0);
+            player.setNoDamageTicks(100); // chwila ochrony
+            burst(spot);
+            Bukkit.broadcast(Component.text("✦ " + player.getName() + " powrócił do żywych!", NamedTextColor.GREEN));
+        });
+    }
+
+    // ---------- BLOKADY DLA WYELIMINOWANYCH ----------
+
+    private boolean isFrozen(Player player) {
+        return frozen.contains(player.getUniqueId());
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onMove(PlayerMoveEvent e) {
+        if (!isFrozen(e.getPlayer()) || !e.hasChangedPosition()) return;
+        Location stay = e.getFrom().clone();
+        stay.setYaw(e.getTo().getYaw()); // mozna sie rozgladac
+        stay.setPitch(e.getTo().getPitch());
+        e.setTo(stay);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onSpectatorTeleport(PlayerTeleportEvent e) {
+        if (isFrozen(e.getPlayer()) && e.getCause() == PlayerTeleportEvent.TeleportCause.SPECTATE) {
+            e.setCancelled(true);
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onSpectate(PlayerStartSpectatingEntityEvent e) {
+        if (isFrozen(e.getPlayer())) e.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onChat(AsyncChatEvent e) {
+        if (isFrozen(e.getPlayer())) e.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onPlayerCommand(PlayerCommandPreprocessEvent e) {
+        if (isFrozen(e.getPlayer())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onInteract(PlayerInteractEvent e) {
+        if (isFrozen(e.getPlayer())) e.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onInventory(InventoryOpenEvent e) {
+        if (e.getPlayer() instanceof Player p && isFrozen(p)) e.setCancelled(true);
     }
 
     // ---------- OCHRONA GLOWKI PODCZAS RYTUALU ----------
@@ -297,7 +370,15 @@ public final class Eliminacja extends JavaPlugin implements Listener {
 
         if (command.getName().equalsIgnoreCase("odrodz")) {
             data.set("eliminated." + found, null);
+            Location spawn = Bukkit.getWorlds().get(0).getSpawnLocation();
+            String path = "revived." + found + ".";
+            data.set(path + "world", spawn.getWorld().getName());
+            data.set(path + "x", spawn.getX());
+            data.set(path + "y", spawn.getY());
+            data.set(path + "z", spawn.getZ());
             save();
+            Player target = Bukkit.getPlayer(id);
+            if (target != null) revive(target);
             sender.sendMessage(Component.text("Odblokowano gracza " + name, NamedTextColor.GREEN));
         } else if (sender instanceof Player admin) {
             PlayerProfile profile = Bukkit.createProfile(id, name);
